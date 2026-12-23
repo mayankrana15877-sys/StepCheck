@@ -1,0 +1,10 @@
+.env
+.streamlit/secrets.toml
+.claude/settings.local.json
+*.db
+uploads/
+eval/sheets/
+.venv/
+__pycache__/
+
+CLAUDE.md
