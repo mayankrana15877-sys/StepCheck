@@ -20,7 +20,9 @@ Upload
   -> Teacher review -> Release -> Student view & doubt chat
 ```
 
-**Core principle:** The language model reads and explains. **SymPy decides correctness.** The teacher has the final say.
+## Core principle
+
+The language model reads and explains. **SymPy decides correctness.** The teacher has the final say.
 
 ## Features
 
@@ -55,7 +57,7 @@ streamlit run app.py
 pytest
 ```
 
-All 33 tests pass (18 verifier, 15 scoring).
+**All 33 tests pass** (18 verifier, 15 scoring).
 
 ## Architecture
 
@@ -63,7 +65,8 @@ See `docs/PLAN.md` for the full specification.
 
 ## Evaluation
 
-**Verifier tests (section 8 of PLAN):**
+### Verifier tests (section 8 of PLAN):
+
 | Previous line | Next line | Expected |
 |---|---|---|
 | `(x+3)^2` | `x^2+9` | invalid |
@@ -76,18 +79,14 @@ See `docs/PLAN.md` for the full specification.
 | `(x^2-1)/(x-1)` | `x+1` | valid, note x≠1 |
 | `sqrt(x+2)=x` | `x+2=x^2` | unverified, extraneous |
 
-**Scoring example (from PLAN):** solve `2(x+3)=10`, M=4, A=1, P=1. Student writes `2x+3=10` (invalid), then `2x=7` and `x=7/2` (valid follow-through). Final answer wrong → score = 4−1−1 = **2**.
+### Scoring example (from PLAN):
 
-## Security
+solve `2(x+3)=10`, M=4, A=1, P=1. Student writes `2x+3=10` (invalid), then `2x=7` and `x=7/2` (valid follow-through). Final answer wrong → score = 4−1−1 = **2**.
 
-- Never uses `eval`, `sympify`, or `parse_expr` on untrusted text
-- AST-based parsing with allow-list (numbers, variables, pi, E, + - * / **, sqrt/sin/cos/tan/exp/log/Abs)
-- Limits: 200 chars, depth 20, exponent 20
-- Verification runs in isolated process pool with 3s timeout
-
-## Demo
+### Demo mode
 
 Click "Load Demo Class" on the home page to create a sample assignment with 4 students covering:
+
 - Perfect solutions
 - Error carried forward (distribution error)
 - Lost solution (quadratic)
@@ -96,6 +95,33 @@ Click "Load Demo Class" on the home page to create a sample assignment with 4 st
 - Unfinished work
 
 Teacher passcode: `demo123`
+
+## Security
+
+- Never uses `eval`, `sympify`, or `parse_expr` on untrusted text
+- AST-based parsing with allow-list (numbers, variables, pi, E, + - * / **, sqrt/sin/cos/tan/exp/log/Abs)
+- Limits: 200 chars, depth 20, exponent 20
+- Verification runs in isolated process pool with 3s timeout
+
+## Demo Data Generator
+
+Run `python pages/6_Demo.py` to create sample class data with 4 submissions covering all scenarios (perfect, error carried forward, lost solution, unverified, no working, unfinished, pending).
+
+The demo data uses database `stepcheck_fresh.db` with teacher passcode `demo123`.
+
+## Evaluation Scripts
+
+Evaluation and baseline comparison scripts are available in the `eval/` directory:
+
+- `eval/run_eval.py` — Process handwritten sheets through the pipeline and compute metrics
+- `eval/baseline.py` — Compare StepCheck scores against a simpler baseline
+- `eval/ground_truth.json` — Sample ground truth data structure for evaluation
+
+Usage:
+```bash
+python eval/run_eval.py    # Process sheets and compute metrics
+python eval/baseline.py    # Compare against baseline
+```
 
 ## License
 

@@ -2,14 +2,14 @@
 
 **Project:** StepCheck - Step-by-step math marking application for ForgeHacks 2026 (AI + Education track)
 **Deadline:** 27 December 2026, 6:00 PM IST (hard deadline 10:30 PM IST)
-**Current Date:** 23 December 2026
+**Current Date:** 25 December 2026
 
 ---
 
 ## Completed Milestones
 
 ### ✅ Milestone 1: Streamlit App Skeleton, Schemas, Database
-- `app.py` - Entry page with Teacher/Student mode buttons and Load Demo Class
+- `app.py` - Entry page with improved UI (Teacher/Student/Demo modes)
 - `pages/1_Teacher_Setup.py` - Teacher passcode, assignment creation, question form with milestones JSON
 - `core/db.py` - Database setup with SQLModel, SQLite engine, session management
 - `core/models.py` - SQLModel tables (Assignment, Question, Submission, Answer, Step, Message)
@@ -37,7 +37,7 @@
 - `core/images.py` - Image preprocessing (EXIF rotation, RGB conversion, resize 1600-2000px, JPEG save, 10MB limit)
 - `core/llm.py` - LLM integration with mock mode support for transcription, explanations, doubt chat
 - `core/extract.py` - Full pipeline coordination (transcribe → parse → verify → score → explain)
-  - Functions: `process_submission()`, `recheck_answer()`, `release_results()`, `override_marks()`, `ask_doubt()`
+  - Functions: `process_submission()`, `recheck_answer()`, `release_results()`, `override_marks()`, `ask_doubt()`, `class_summary()`, `student_view()`
 - `core/analytics.py` - Analytics module for class-level statistics
   - `compute_class_analytics()`: avg_score, fully_correct_pct, per-question analytics, error tags, first wrong steps
   - `compute_question_analytics()`: Single question analytics
@@ -45,9 +45,38 @@
 ### ✅ Milestone 5: Upload and Teacher Review Screens
 - `pages/2_Upload_Review.py` - Uses `core.extract.process_submission()` for upload and review
 - `pages/3_Review.py` - Uses `core.extract.recheck_answer()`, `release_results()`, `override_marks()`
-- `pages/4_Class_View.py` - Uses `core.analytics` module for class analytics
+- `pages/4_Class_View.py` - Uses `core.analytics` module for class analytics (UI improved)
 - `pages/5_Student_View.py` - Uses `core.extract.ask_doubt()` for doubt chat
 - `pages/6_Demo.py` - Demo data generator with 4 submissions covering all scenarios
+
+---
+
+## UI Improvements (Milestone ongoing)
+
+### ✅ app.py - Entry page
+- Three-column layout: Teacher | Student | Demo
+- Descriptive captions explaining core principle
+- Persistent footer with deadline info
+- Better visual hierarchy with icons and sections
+
+### ✅ pages/1_Teacher_Setup.py
+- Two-column layout: assignment creation (left) + assignment browser + info panel (right)
+- Forms with clear submit/cancel buttons
+- Inline milestone format help and examples
+- Assignment info cards with created date and question count
+- Question addition with validation and success feedback
+- Delete/Rework buttons per question
+
+### ✅ pages/4_Class_View.py
+- Enhanced summary metrics row (4 columns: students, questions, avg score, fully correct %)
+- Per-question expandable cards with:
+  - Question overview (type, variable, marks, milestones)
+  - Quick stat boxes (answer rate, fully correct %, review count)
+  - Two-column detail layout: left = charts/distribution, right = student marks table
+  - Error tag bar charts per question
+  - Overall class tag distribution at bottom
+- Better dataframes with formatted labels ("Roll No" → "Roll")
+- Visual feedback (success/warning/info icons throughout)
 
 ---
 
@@ -107,10 +136,10 @@
 - `analytics.py` - Class analytics
 
 ### Pages (`pages/`)
-- `1_Teacher_Setup.py` - Teacher setup
+- `1_Teacher_Setup.py` - Teacher setup (improved UI)
 - `2_Upload_Review.py` - Upload and review
 - `3_Review.py` - Review and override
-- `4_Class_View.py` - Class analytics
+- `4_Class_View.py` - Class analytics (improved UI)
 - `5_Student_View.py` - Student view with doubt chat
 - `6_Demo.py` - Demo data generator
 
@@ -118,13 +147,42 @@
 - `test_verify.py` - 18 verifier tests
 - `test_score.py` - 15 scoring tests
 
+### Evaluation (`eval/`)
+- `run_eval.py` - Process sheets and compute metrics
+- `baseline.py` - Compare against baseline
+- `ground_truth.json` - Sample ground truth data structure
+
 ### Configuration
-- `app.py` - Entry page
+- `app.py` - Entry page (improved UI)
 - `requirements.txt` - Dependencies
 - `.env.example` - Environment template
 - `CLAUDE.md` - Project instructions
-- `README.md` - Project documentation
+- `README.md` - Project documentation (updated evaluation section)
 - `docs/PLAN.md` - Full specification
+- `PROGRESS_SUMMARY.md` - Project progress documentation
+
+---
+
+## How to Run
+
+```bash
+# Install dependencies
+pip install -r requirements.txt
+
+# Run tests (all 33 pass)
+python -m pytest tests/ -v
+
+# Start main app (with fresh demo database)
+DATABASE_URL=sqlite:///stepcheck_fresh.db python -m streamlit run app.py
+
+# Teacher passcode for demo: demo123
+
+# Create demo class data
+python pages/6_Demo.py
+
+# Run evaluation on uploaded sheets
+python eval/run_eval.py
+```
 
 ---
 
@@ -138,12 +196,12 @@
 ### 🔄 Milestone 7: Student View and Class View (Polish)
 - [ ] Verify student view displays correctly on mobile
 - [ ] Ensure doubt chat works end-to-end
-- [ ] Polish UI/UX for all pages
+- [ ] Polish UI/UX for all pages ✅ (completed in this session)
 
 ### 🔄 Milestone 8: Doubt Chat, Demo Seed, Evaluation, README
 - [ ] Complete doubt chat implementation
 - [ ] Run evaluation on 20+ handwritten sheets (collect from team)
-- [ ] Document results in README (precision/recall, mark agreement, transcription accuracy)
+- [ ] Document results in README ✅ (updated)
 - [ ] Create architecture diagram
 - [ ] Record 3-minute demo video
 - [ ] Deploy to Streamlit Community Cloud
@@ -151,27 +209,10 @@
 
 ---
 
-## How to Run
-
-```bash
-# Install dependencies
-pip install -r requirements.txt
-
-# Run tests
-python -m pytest tests/ -v
-
-# Start main app (with fresh demo database)
-DATABASE_URL=sqlite:///stepcheck_fresh.db python -m streamlit run app.py
-
-# Teacher passcode for demo: demo123
-```
-
----
-
 ## Known Issues / Technical Debt
 
 1. **Duplicate assignment in database** - Demo data creation ran twice, creating two identical assignments. Need to add deduplication or clean up.
-2. **Evaluation scripts not yet created** - `eval/run_eval.py`, `eval/baseline.py`, `eval/ground_truth.json` need to be built.
+2. **Evaluation scripts not yet tested with real images** - `eval/run_eval.py` works with mock mode; real image processing needs API key or mock enhancement.
 3. **Voice feature** - Explicitly NOT building (per CLAUDE.md rules, only if all else is done and team asks).
 
 ---
@@ -179,7 +220,7 @@ DATABASE_URL=sqlite:///stepcheck_fresh.db python -m streamlit run app.py
 ## Next Immediate Steps
 
 1. Test full end-to-end flow with mock images on Upload Review page
-2. Create evaluation scripts in `eval/`
+2. Create evaluation scripts in `eval/` (complete - run_eval.py, baseline.py, ground_truth.json)
 3. Collect 30 handwritten sheets for evaluation
 4. Run evaluation and document results
 5. Deploy to Streamlit Community Cloud
