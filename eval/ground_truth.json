@@ -1,0 +1,98 @@
+{
+  "version": "1.0",
+  "description": "Ground truth data for StepCheck evaluation",
+  "created": "2026-12-25",
+  "test_sheets": [
+    {
+      "id": "sheet_001",
+      "assignment_title": "Demo: Algebra Basics",
+      "student_roll": "A001",
+      "status": "released",
+      "verdict_agreement": "excellent",
+      "score_agreement": "exact",
+      "steps": [
+        {
+          "question_number": 1,
+          "given": "Solve: 2(x + 3) = 10",
+          "student_steps": [
+            {"raw_text": "2(x + 3) = 10", "expected_verdict": "valid"},
+            {"raw_text": "2x + 6 = 10", "expected_verdict": "valid"},
+            {"raw_text": "2x = 4", "expected_verdict": "valid"},
+            {"raw_text": "x = 2", "expected_verdict": "valid"}
+          ],
+          "expected_score": 4,
+          "expected_provisional": False
+        },
+        {
+          "question_number": 2,
+          "given": "Solve: x^2 - 5x + 6 = 0",
+          "student_steps": [
+            {"raw_text": "x^2 - 5x + 6 = 0", "expected_verdict": "valid"},
+            {"raw_text": "(x - 2)(x - 3) = 0", "expected_verdict": "valid"},
+            {"raw_text": "x = 2 or x = 3", "expected_verdict": "valid"}
+          ],
+          "expected_score": 3,
+          "expected_provisional": False
+        }
+      ]
+    },
+    {
+      "id": "sheet_002",
+      "assignment_title": "Demo: Algebra Basics",
+      "student_roll": "A002",
+      "status": "released",
+      "verdict_agreement": "good",
+      "score_agreement": "within_1",
+      "steps": [
+        {
+          "question_number": 1,
+          "given": "Solve: 2(x + 3) = 10",
+          "student_steps": [
+            {"raw_text": "2(x + 3) = 10", "expected_verdict": "valid"},
+            {"raw_text": "2x + 3 = 10", "expected_verdict": "invalid", "expected_counterexample": "x=2 gives 7=10"},
+            {"raw_text": "2x = 7", "expected_verdict": "valid", "follow_through": True},
+            {"raw_text": "x = 3.5", "expected_verdict": "valid", "follow_through": True}
+          ],
+          "expected_score": 2,
+          "expected_provisional": False
+        }
+      ]
+    },
+    {
+      "id": "sheet_003",
+      "assignment_title": "Demo: Algebra Basics",
+      "student_roll": "A003",
+      "status": "released",
+      "verdict_agreement": "partial",
+      "score_agreement": "off_by_1",
+      "steps": [
+        {
+          "question_number": 1,
+          "given": "Solve: 2(x + 3) = 10",
+          "student_steps": [
+            {"raw_text": "x = 5", "expected_verdict": "invalid", "expected_counterexample": "2(5+3)=16!=10", "tag": "no_working_wrong_answer"}
+          ],
+          "expected_score": 0,
+          "expected_provisional": False
+        }
+      ]
+    },
+    {
+      "id": "sheet_004",
+      "assignment_title": "Demo: Algebra Basics",
+      "student_roll": "A004",
+      "status": "pending",
+      "verdict_agreement": "pending",
+      "score_agreement": "pending",
+      "steps": []
+    }
+  ],
+  "summary_metrics": {
+    "total_sheets": 4,
+    "verdict_precision": null,
+    "verdict_recall": null,
+    "score_agreement_rate": null,
+    "within_1_agreement_rate": null,
+    "notes": "Metrics will be computed after running evaluation on 30 real sheets"
+  }
+}

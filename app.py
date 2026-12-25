@@ -10,30 +10,40 @@ st.set_page_config(
 st.title("StepCheck")
 st.caption("Step-by-step math marking for teachers and students")
 
-st.markdown("""
-Welcome to **StepCheck**. Choose a mode:
+st.markdown("### Welcome to **StepCheck** — automated step-by-step math marking")
 
-- **Teacher** — Create assignments, upload answer sheets, review and release marks
-- **Student** — View your marked work and ask doubts (requires a private link)
+st.markdown("""
+**Core principle:** The language model reads and explains. **SymPy decides whether a step is correct**, and the teacher has the final sign-off.
+
+**What you can do:**
+- **Teacher mode** — Create assignments with questions and marking schemes, upload handwritten answer sheets, review transcriptions, override marks, and release results
+- **Student mode** — View your marked work with step-by-step explanations, counterexamples, and ask doubts on confusing steps
+- **Demo mode** — Load a sample class with test data to try the app without uploading anything
 """)
 
-col1, col2 = st.columns(2)
+col1, col2, col3 = st.columns([1, 1, 1])
 
 with col1:
-    if st.button("👩‍🏫 Teacher Mode", use_container_width=True, type="primary"):
+    st.markdown("### 👩‍🏫 Teacher")
+    st.markdown("Create assignments, upload sheets, review and release marks")
+    if st.button("Enter Teacher Mode", type="primary", use_container_width=True):
         st.switch_page("pages/1_Teacher_Setup.py")
 
 with col2:
-    if st.button("🎓 Student View", use_container_width=True):
+    st.markdown("### 🎓 Student")
+    st.markdown("View marked work and ask doubts on confusing steps")
+    if st.button("Enter Student View", use_container_width=True):
         st.switch_page("pages/4_Student_View.py")
+
+with col3:
+    st.markdown("### 🎮 Demo")
+    st.markdown("Try StepCheck with sample data")
+    if st.button("Load Demo Class", use_container_width=True):
+        st.switch_page("pages/6_Demo.py")
 
 st.divider()
 
-# Demo mode button
-if st.button("🎮 Load Demo Class", use_container_width=True):
-    st.switch_page("pages/6_Demo.py")
-
-st.markdown("""
----
-*Built for ForgeHacks 2026 (AI + Education track)*
+st.markdown(""")
+*Built for [ForgeHacks 2026](https://forgehacks-december-2026.devpost.com/), AI + Education track*
+*Deadline: 27 December 2026, 6:00 PM IST*
 """)
