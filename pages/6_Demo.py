@@ -2,50 +2,56 @@ import streamlit as st
 from core.db import get_session, init_db
 from core.models import Assignment, Question, Submission, Answer, Step
 from core.schemas import StepVerdict, VerificationMethod
+from core.llm import render_mode_banner
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
 
 st.set_page_config(page_title="Demo Data", page_icon="🎬", layout="wide")
 
-init_db()
 
-st.title("🎬 Demo Data Generator")
-st.caption("Create sample classes, assignments, and submissions for testing")
+def main():
+    # Show mode banner
+    render_mode_banner()
 
-with next(get_session()) as session:
-    # Check if demo data already exists
-    from sqlmodel import select
-    existing_assignment = session.exec(select(Assignment).where(Assignment.title == "Demo: Algebra Basics")).first()
+    init_db()
 
-    if existing_assignment:
-        st.success("Demo data already exists!")
-        st.info(f"Assignment: {existing_assignment.title} (ID: {existing_assignment.id})")
-        st.info(f"Teacher passcode: {existing_assignment.teacher_passcode}")
+    st.title("🎬 Demo Data Generator")
+    st.caption("Create sample classes, assignments, and submissions for testing")
 
-        if st.button("Regenerate Demo Data", type="secondary"):
-            # Delete existing demo data
-            _delete_demo_data(session)
-            st.rerun()
-    else:
-        st.info("No demo data found. Click below to create it.")
-        if st.button("Create Demo Data", type="primary"):
-            _create_demo_data(session)
-            st.success("Demo data created!")
-            st.rerun()
+    with next(get_session()) as session:
+        # Check if demo data already exists
+        from sqlmodel import select
+        existing_assignment = session.exec(select(Assignment).where(Assignment.title == "Demo: Algebra Basics")).first()
 
-    st.divider()
+        if existing_assignment:
+            st.success("Demo data already exists!")
+            st.info(f"Assignment: {existing_assignment.title} (ID: {existing_assignment.id})")
+            st.info(f"Teacher passcode: {existing_assignment.teacher_passcode}")
 
-    # Show all assignments for reference
-    st.subheader("All Assignments")
-    assignments = session.exec(select(Assignment)).all()
-    for a in assignments:
-        with st.expander(f"{a.title} (Passcode: {a.teacher_passcode})"):
-            st.write(f"ID: {a.id}")
-            st.write(f"Created: {a.created_at}")
-            questions = session.exec(select(Question).where(Question.assignment_id == a.id)).all()
-            for q in questions:
-                st.write(f"  Q{q.number}: {q.given} (M={q.max_marks}, A={q.answer_marks}, P={q.penalty})")
+            if st.button("Regenerate Demo Data", type="secondary"):
+                # Delete existing demo data
+                _delete_demo_data(session)
+                st.rerun()
+        else:
+            st.info("No demo data found. Click below to create it.")
+            if st.button("Create Demo Data", type="primary"):
+                _create_demo_data(session)
+                st.success("Demo data created!")
+                st.rerun()
+
+        st.divider()
+
+        # Show all assignments for reference
+        st.subheader("All Assignments")
+        assignments = session.exec(select(Assignment)).all()
+        for a in assignments:
+            with st.expander(f"{a.title} (Passcode: {a.teacher_passcode})"):
+                st.write(f"ID: {a.id}")
+                st.write(f"Created: {a.created_at}")
+                questions = session.exec(select(Question).where(Question.assignment_id == a.id)).all()
+                for q in questions:
+                    st.write(f"  Q{q.number}: {q.given} (M={q.max_marks}, A={q.answer_marks}, P={q.penalty})")
 
 
 def _delete_demo_data(session):
@@ -320,4 +326,4 @@ def _create_demo_data(session):
 
 
 if __name__ == "__main__":
-    pass
+    main()

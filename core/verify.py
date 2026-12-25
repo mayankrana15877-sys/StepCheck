@@ -1,3 +1,5 @@
+import sys
+import importlib.machinery
 import sympy as sp
 from typing import List, Optional, Tuple, Dict, Any
 from dataclasses import dataclass
@@ -8,6 +10,21 @@ import json
 
 from core.parse import parse_expression, parse_equation, ParseError
 from core.schemas import StepVerdict, VerificationMethod, DomainRestriction
+
+
+def _ensure_main_spec():
+    """Ensure __main__ has a __spec__ to prevent worker re-execution on Windows spawn.
+
+    When running under Streamlit, the ScriptRunner replaces sys.modules["__main__"]
+    with a fresh ModuleType that has __file__ but no __spec__. On Windows with the
+    default "spawn" start method, multiprocessing sees this __main__ and re-executes
+    it in the worker, which crashes because the page code depends on Streamlit context.
+
+    Setting __spec__ to None tells multiprocessing not to re-exec the main script.
+    """
+    main_mod = sys.modules.get("__main__")
+    if main_mod is not None and not hasattr(main_mod, "__spec__"):
+        main_mod.__spec__ = importlib.machinery.ModuleSpec("__main__", loader=None)
 
 
 class VerificationResult:
@@ -372,12 +389,15 @@ def _is_finite(val) -> bool:
 
 # Process pool for verification with timeout
 _verification_pool = None
+_pool_initialized = False
 
 
 def get_verification_pool() -> ProcessPoolExecutor:
-    global _verification_pool
+    global _verification_pool, _pool_initialized
     if _verification_pool is None:
+        _ensure_main_spec()
         _verification_pool = ProcessPoolExecutor(max_workers=2)
+        _pool_initialized = True
     return _verification_pool
 
 

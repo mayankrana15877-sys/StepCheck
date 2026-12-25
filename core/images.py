@@ -81,6 +81,7 @@ def preprocess_image_bytes(image_bytes: bytes, output_dir: Path, filename: str =
 
         width, height = img.size
         max_dim = max(width, height)
+        min_dim = min(width, height)
 
         if max_dim > MAX_DIMENSION:
             scale = MAX_DIMENSION / max_dim

@@ -3,72 +3,78 @@ from core.db import get_session, init_db
 from core.models import Assignment, Question, Submission, Answer, Step, Message
 from core.schemas import StepVerdict
 from core.extract import ask_doubt
+from core.llm import render_mode_banner
 import json
 import os
 
 st.set_page_config(page_title="Student View", page_icon="🎓", layout="wide")
 
+# Show mode banner
+render_mode_banner()
+
 # Get token from query params
 query_params = st.query_params
 token = query_params.get("token")
 
-if not token:
-    st.title("🎓 Student View")
-    st.info("Please access this page via your private link (with ?token=...).")
-    st.stop()
 
-init_db()
-
-with next(get_session()) as session:
-    from sqlmodel import select
-    # Find submission by token
-    submission = session.exec(select(Submission).where(Submission.student_token == token)).first()
-
-    if not submission:
-        st.error("Invalid or expired link.")
+def main():
+    if not token:
+        st.title("🎓 Student View")
+        st.info("Please access this page via your private link (with ?token=...).")
         st.stop()
 
-    if submission.status != "released":
-        st.warning("Results not released yet. Please wait for your teacher.")
-        st.stop()
+    init_db()
 
-    assignment = session.get(Assignment, submission.assignment_id)
+    with next(get_session()) as session:
+        from sqlmodel import select
+        # Find submission by token
+        submission = session.exec(select(Submission).where(Submission.student_token == token)).first()
 
-    st.title(f"🎓 Your Results: {assignment.title}")
-    st.caption(f"Roll Number: {submission.roll_no}")
+        if not submission:
+            st.error("Invalid or expired link.")
+            st.stop()
 
-    # Show image if exists
-    image_paths = json.loads(submission.image_paths)
-    if image_paths:
-        st.image(image_paths[0], caption="Your Answer Sheet", use_container_width=True)
+        if submission.status != "released":
+            st.warning("Results not released yet. Please wait for your teacher.")
+            st.stop()
 
-    st.divider()
+        assignment = session.get(Assignment, submission.assignment_id)
 
-    # Show each question
-    total_score = 0
-    total_max = 0
+        st.title(f"🎓 Your Results: {assignment.title}")
+        st.caption(f"Roll Number: {submission.roll_no}")
 
-    for answer in submission.answers:
-        question = session.get(Question, answer.question_id)
-        total_score += answer.score
-        total_max += question.max_marks
+        # Show image if exists
+        image_paths = json.loads(submission.image_paths)
+        if image_paths:
+            st.image(image_paths[0], caption="Your Answer Sheet", use_container_width=True)
 
-        with st.expander(f"Question {question.number}: {question.given} — **{answer.score} / {question.max_marks}**", expanded=True):
-            st.write(f"**Type:** {question.type} | **Variable:** {question.variable}")
+        st.divider()
 
-            if answer.needs_review:
-                st.warning("⚠️ This answer needs teacher review")
+        # Show each question
+        total_score = 0
+        total_max = 0
 
-            steps = session.exec(select(Step).where(Step.answer_id == answer.id).order_by(Step.index)).all()
+        for answer in submission.answers:
+            question = session.get(Question, answer.question_id)
+            total_score += answer.score
+            total_max += question.max_marks
 
-            for i, step in enumerate(steps):
-                _render_student_step(step, i, answer, question)
+            with st.expander(f"Question {question.number}: {question.given} — **{answer.score} / {question.max_marks}**", expanded=True):
+                st.write(f"**Type:** {question.type} | **Variable:** {question.variable}")
 
-    st.divider()
-    st.subheader(f"Total: {total_score} / {total_max}")
+                if answer.needs_review:
+                    st.warning("⚠️ This answer needs teacher review")
+
+                steps = session.exec(select(Step).where(Step.answer_id == answer.id).order_by(Step.index)).all()
+
+                for i, step in enumerate(steps):
+                    _render_student_step(session, step, i, answer, question)
+
+        st.divider()
+        st.subheader(f"Total: {total_score} / {total_max}")
 
 
-def _render_student_step(step: Step, index: int, answer: Answer, question: Question):
+def _render_student_step(session, step: Step, index: int, answer: Answer, question: Question):
     """Render a step for the student view."""
     verdict_colors = {
         "valid": "🟢",
@@ -105,7 +111,7 @@ def _render_student_step(step: Step, index: int, answer: Answer, question: Quest
             st.success(f"**Correct step:** {step.correction}")
 
         # Doubt chat for this step
-        _render_doubt_chat(step, answer, question)
+        _render_doubt_chat(session, step, answer, question)
 
     elif verdict == "unverified":
         st.warning("This step could not be automatically verified. Your teacher will review it.")
@@ -123,7 +129,7 @@ def _render_student_step(step: Step, index: int, answer: Answer, question: Quest
             pass
 
 
-def _render_doubt_chat(step: Step, answer: Answer, question: Question):
+def _render_doubt_chat(session, step: Step, answer: Answer, question: Question):
     """Render doubt chat for a step."""
     st.write("---")
     st.write("**💬 Ask a doubt about this step**")
@@ -165,4 +171,4 @@ def _render_doubt_chat(step: Step, answer: Answer, question: Question):
 
 
 if __name__ == "__main__":
-    pass
+    main()

@@ -1,9 +1,10 @@
 streamlit==1.40.0
 pydantic>=2.10.0
-sqlmodel==0.0.21
+sqlmodel==0.0.51
 sympy==1.13.1
 pillow>=7.1.0,<12
-anthropic==0.45.2
+anthropic==2.25.0
+pandas==2.3.3
 pebble==5.0.7
 pytest==8.3.3
 python-dotenv==1.0.1

@@ -2,11 +2,15 @@ import streamlit as st
 from core.db import get_session, init_db
 from core.models import Assignment, Question, Submission, Answer, Step
 from core.analytics import compute_class_analytics
+from core.llm import render_mode_banner
 import json
 import pandas as pd
 import os
 
 st.set_page_config(page_title="Class View", page_icon="📊", layout="wide")
+
+# Show mode banner
+render_mode_banner()
 
 st.title("📊 Class View")
 

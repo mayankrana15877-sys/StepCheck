@@ -1,9 +1,13 @@
 import streamlit as st
 from core.db import get_session, init_db
 from core.models import Assignment, Question
+from core.llm import render_mode_banner
 import json
 
-st.set_page_config(page_title="Teacher Setup", page_icon="👩‍🏫")
+st.set_page_config(page_title="Teacher Setup", page_icon="👩\u200d‍🏫")
+
+# Show mode banner
+render_mode_banner()
 
 st.title("👩‍🏫 Teacher Setup")
 

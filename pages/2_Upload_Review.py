@@ -2,6 +2,7 @@ import streamlit as st
 from core.db import get_session, init_db
 from core.models import Assignment, Question, Submission, Answer, Step
 from core.extract import process_submission
+from core.llm import render_mode_banner
 import json
 import os
 from datetime import datetime
@@ -9,6 +10,9 @@ import secrets
 from pathlib import Path
 
 st.set_page_config(page_title="Upload & Review", page_icon="📤", layout="wide")
+
+# Show mode banner
+render_mode_banner()
 
 st.title("📤 Upload & Review")
 

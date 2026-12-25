@@ -6,5 +6,6 @@ uploads/
 eval/sheets/
 .venv/
 __pycache__/
+*.log
+streamlit_run.log
 
-CLAUDE.md

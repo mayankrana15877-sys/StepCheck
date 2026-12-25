@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 from typing import Dict, List, Optional, Any
 
+import sympy as sp
+
 from core.db import get_session
 from core.models import Assignment, Question, Submission, Answer, Step
 from core.schemas import StepResult, StepVerdict, VerificationMethod, ErrorTag, ScoreResult
@@ -18,8 +20,70 @@ from core.llm import (
     transcribe_images,
     explain_error,
     verify_correction,
-    MOCK_MODE,
 )
+
+
+def question_kind(question_type: str, given: str = "") -> str:
+    """Map a question's type to the verifier's kind vocabulary: 'equation' or 'expression'."""
+    qt = (question_type or "").strip().lower()
+    if qt in ("solve", "linear", "quadratic", "equation"):
+        return "equation"
+    if qt in ("simplify", "expand", "expression"):
+        return "expression"
+    return "equation" if "=" in (given or "") else "expression"
+
+
+def step_kind(raw_text: str, fallback: str = "expression") -> str:
+    """Infer the verifier kind of a single transcribed line from its text."""
+    if "=" in (raw_text or ""):
+        return "equation"
+    if raw_text and raw_text.strip():
+        return "expression"
+    return fallback
+
+
+def _milestones_for(question: Question) -> List[Any]:
+    """Parse the question's milestone JSON into a list."""
+    raw = question.milestones
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    return parsed if isinstance(parsed, list) else []
+
+
+def _score_answer(session, answer: Answer, question: Question, schema_steps: List[StepResult]) -> ScoreResult:
+    """Score an answer and write the result back onto the Answer row."""
+    config = ScoringConfig(
+        max_marks=question.max_marks,
+        answer_marks=question.answer_marks,
+        error_penalty=question.error_penalty,
+        milestones=_milestones_for(question),
+    )
+    expected_answer = compute_expected_answer(question.given, question.variable)
+    score_result = compute_score(schema_steps, config, question.variable, question.given, expected_answer)
+    answer.score = score_result.score
+    answer.auto_score = score_result.auto_score
+    answer.needs_review = score_result.needs_review
+    return score_result
+
+
+def _schema_steps_from(steps) -> List[StepResult]:
+    """Convert Step rows into StepResult schemas for the scorer."""
+    return [
+        StepResult(
+            index=s.index,
+            raw_text=s.raw_text,
+            parsed=s.parsed,
+            confidence=s.confidence,
+            verdict=StepVerdict(s.verdict),
+            method=VerificationMethod(s.method) if s.method else None,
+            counterexample=s.counterexample,
+        )
+        for s in steps
+    ]
 
 
 def process_submission(submission_id: int) -> Dict[str, Any]:
@@ -55,7 +119,18 @@ def process_submission(submission_id: int) -> Dict[str, Any]:
             question_numbers = [q.number for q in assignment.questions]
             given_expressions = {q.number: q.given for q in assignment.questions}
 
-            transcription = transcribe_images(processed_paths, question_numbers, given_expressions)
+            # In mock mode, pass given_expressions for realistic mock data
+            # In real mode, send only images + question numbers (unbiased)
+            from core import llm as llm_module
+            if llm_module.MOCK_MODE and llm_module.ANTHROPIC_API_KEY:
+                # Forced mock with key - use given expressions for realistic mocks
+                transcription = transcribe_images(processed_paths, question_numbers, given_expressions)
+            elif llm_module.MOCK_MODE:
+                # Auto mock (no key) - use given expressions for realistic mocks
+                transcription = transcribe_images(processed_paths, question_numbers, given_expressions)
+            else:
+                # Real API call - UNBIASED: only send images + question numbers
+                transcription = transcribe_images(processed_paths, question_numbers)
 
             # 3. Process each answer
             for ans_data in transcription.get("answers", []):
@@ -81,31 +156,8 @@ def process_submission(submission_id: int) -> Dict[str, Any]:
                 step_results = _process_steps(session, answer, question, steps_data)
 
                 # 4. Score
-                config = ScoringConfig(
-                    max_marks=question.max_marks,
-                    answer_marks=question.answer_marks,
-                    error_penalty=question.error_penalty,
-                    milestones=json.loads(question.milestones) if question.milestones else [],
-                )
-
-                expected_answer = compute_expected_answer(question.given, question.variable)
-                schema_steps = [
-                    StepResult(
-                        index=s.index,
-                        raw_text=s.raw_text,
-                        parsed=s.parsed,
-                        confidence=s.confidence,
-                        verdict=StepVerdict(s.verdict),
-                        method=VerificationMethod(s.method) if s.method else None,
-                        counterexample=s.counterexample,
-                    )
-                    for s in answer.steps
-                ]
-
-                score_result = compute_score(schema_steps, config, question.variable, question.given, expected_answer)
-                answer.score = score_result.score
-                answer.auto_score = score_result.auto_score
-                answer.needs_review = score_result.needs_review
+                schema_steps = _schema_steps_from(answer.steps)
+                _score_answer(session, answer, question, schema_steps)
 
             # 5. Update status to checked
             submission.status = "checked"
@@ -120,6 +172,20 @@ def process_submission(submission_id: int) -> Dict[str, Any]:
             return {"success": False, "error": str(e)}
 
 
+def _stored_steps(session, answer_id: int):
+    from sqlmodel import select
+
+    return session.exec(
+        select(Step).where(Step.answer_id == answer_id).order_by(Step.index)
+    ).all()
+
+
+def _verify_line(prev_raw, prev_kind, raw_text, declared_kind, variables):
+    """Verify one line against the previous line, using the verifier's kind vocabulary."""
+    kind = declared_kind if declared_kind in ("equation", "expression") else step_kind(raw_text)
+    return verify_step(prev_raw, raw_text, prev_kind, kind, variables)
+
+
 def _process_steps(
     session,
     answer: Answer,
@@ -127,24 +193,21 @@ def _process_steps(
     steps_data: List[Dict[str, Any]],
 ) -> List[StepResult]:
     """Process and verify each step."""
-    import sympy as sp
-
     variables = {question.variable: sp.symbols(question.variable, real=True)}
     step_results = []
+    first_kind = question_kind(question.type, question.given)
 
     for i, step_data in enumerate(steps_data):
         raw_text = step_data["raw_text"]
-        kind = step_data["kind"]
+        kind = step_data.get("kind") or step_kind(raw_text)
 
-        # Previous line
+        # Previous line: the given for step 0, else the student's previous line.
         prev_raw = question.given if i == 0 else steps_data[i - 1]["raw_text"]
-        prev_kind = question.type if i == 0 else steps_data[i - 1]["kind"]
+        prev_kind = first_kind if i == 0 else step_kind(prev_raw)
 
-        # Verify
-        result = verify_step(prev_raw, raw_text, prev_kind, kind, variables)
+        result = _verify_line(prev_raw, prev_kind, raw_text, kind, variables)
         step_results.append(result)
 
-        # Create Step record
         step = Step(
             answer_id=answer.id,
             index=i,
@@ -155,20 +218,18 @@ def _process_steps(
             method=result.method.value if result.method else None,
             counterexample=result.counterexample,
         )
-
-        # Add domain restrictions if any
         if result.domain_restrictions:
-            parsed_data = {"expr": raw_text, "domain_restrictions": [
-                {"variable": dr.variable, "restriction": dr.restriction}
-                for dr in result.domain_restrictions
-            ]}
-            step.parsed = json.dumps(parsed_data)
-
+            step.parsed = json.dumps({
+                "expr": raw_text,
+                "domain_restrictions": [
+                    {"variable": dr.variable, "restriction": dr.restriction}
+                    for dr in result.domain_restrictions
+                ],
+            })
         session.add(step)
 
     session.commit()
 
-    # 6. Generate explanations for invalid steps
     _add_explanations(session, answer, question, step_results)
 
     return step_results
@@ -180,103 +241,99 @@ def _add_explanations(
     question: Question,
     step_results: List[StepResult],
 ):
-    """Add explanations and corrections for invalid steps."""
-    steps = session.exec(
-        __import__("sqlmodel", fromlist=["select"]).select(Step).where(Step.answer_id == answer.id)
-    ).all()
+    """Add explanations and verified corrections for invalid steps."""
+    steps = _stored_steps(session, answer.id)
+    variables = {question.variable: sp.symbols(question.variable, real=True)}
+    first_kind = question_kind(question.type, question.given)
 
     for i, (step, result) in enumerate(zip(steps, step_results)):
-        if result.verdict == StepVerdict.invalid:
-            # Get explanation from LLM
-            prev_raw = question.given if i == 0 else steps[i - 1].raw_text
+        if result.verdict != StepVerdict.invalid:
+            continue
 
-            explanation = explain_error(
-                question_type=question.type,
-                given=question.given,
-                variable=question.variable,
-                previous_line=prev_raw,
-                wrong_line=step.raw_text,
-                verdict=result.verdict.value,
-                counterexample=result.counterexample,
-            )
+        prev_raw = question.given if i == 0 else steps[i - 1].raw_text
+        prev_kind = first_kind if i == 0 else step_kind(prev_raw)
 
-            step.tag = explanation.get("tag")
-            step.explanation = explanation.get("explanation")
+        explanation = explain_error(
+            question_type=question.type,
+            given=question.given,
+            variable=question.variable,
+            previous_line=prev_raw,
+            wrong_line=step.raw_text,
+            verdict=result.verdict.value,
+            counterexample=result.counterexample,
+        )
 
-            # Verify correction
-            correction = explanation.get("correction")
-            if correction:
-                prev_kind = question.type if i == 0 else "equation"  # simplified
-                if verify_correction(prev_raw, correction, prev_kind, prev_kind, {question.variable: step_results[0].__dict__.get("variables", {})}):
-                    step.correction = correction
+        step.tag = explanation.get("tag")
+        step.explanation = explanation.get("explanation")
+        step.correction = None
+
+        # Never show an unverified correction: retry once, then drop it.
+        correction = explanation.get("correction")
+        if correction:
+            correction_kind = step_kind(correction, prev_kind)
+            if verify_correction(prev_raw, correction, prev_kind, correction_kind, variables):
+                step.correction = correction
+            else:
+                retry = explain_error(
+                    question_type=question.type,
+                    given=question.given,
+                    variable=question.variable,
+                    previous_line=prev_raw,
+                    wrong_line=step.raw_text,
+                    verdict=result.verdict.value,
+                    counterexample=result.counterexample,
+                )
+                retry_correction = retry.get("correction")
+                if retry_correction:
+                    retry_kind = step_kind(retry_correction, prev_kind)
+                    if verify_correction(prev_raw, retry_correction, prev_kind, retry_kind, variables):
+                        step.correction = retry_correction
 
     session.commit()
 
 
 def recheck_answer(answer_id: int) -> Dict[str, Any]:
-    """Re-check an answer after transcription fix."""
+    """Re-verify and re-score an answer in place, keeping its steps."""
     with next(get_session()) as session:
         answer = session.get(Answer, answer_id)
         if not answer:
             return {"success": False, "error": "Answer not found"}
 
         question = session.get(Question, answer.question_id)
-        submission = session.get(Submission, answer.submission_id)
+        steps = _stored_steps(session, answer.id)
 
-        # Delete existing steps
-        for step in answer.steps:
-            session.delete(step)
-        session.commit()
-
-        # Re-process from step 1 (the given expression is step 0)
-        # This would need the transcribed steps - for now just re-verify existing raw_text
-        steps = session.exec(
-            __import__("sqlmodel", fromlist=["select"]).select(Step).where(Step.answer_id == answer.id).order_by(Step.index)
-        ).all()
-
-        # Re-verify and re-score
-        import sympy as sp
         variables = {question.variable: sp.symbols(question.variable, real=True)}
+        first_kind = question_kind(question.type, question.given)
 
         step_results = []
         for i, step in enumerate(steps):
             prev_raw = question.given if i == 0 else steps[i - 1].raw_text
-            prev_kind = question.type if i == 0 else "equation"
+            prev_kind = first_kind if i == 0 else step_kind(prev_raw)
 
-            result = verify_step(prev_raw, step.raw_text, prev_kind, "equation", variables)
+            result = _verify_line(prev_raw, prev_kind, step.raw_text, None, variables)
             step_results.append(result)
 
             step.verdict = result.verdict.value
             step.method = result.method.value if result.method else None
             step.counterexample = result.counterexample
+            if result.domain_restrictions:
+                step.parsed = json.dumps({
+                    "expr": step.raw_text,
+                    "domain_restrictions": [
+                        {"variable": dr.variable, "restriction": dr.restriction}
+                        for dr in result.domain_restrictions
+                    ],
+                })
+            # Explanations are regenerated below; clear any stale ones.
+            step.tag = None
+            step.explanation = None
+            step.correction = None
 
-        # Re-score
-        config = ScoringConfig(
-            max_marks=question.max_marks,
-            answer_marks=question.answer_marks,
-            error_penalty=question.error_penalty,
-            milestones=json.loads(question.milestones) if question.milestones else [],
-        )
+        session.commit()
 
-        expected_answer = compute_expected_answer(question.given, question.variable)
-        schema_steps = [
-            StepResult(
-                index=s.index,
-                raw_text=s.raw_text,
-                parsed=s.parsed,
-                confidence=s.confidence,
-                verdict=StepVerdict(s.verdict),
-                method=VerificationMethod(s.method) if s.method else None,
-                counterexample=s.counterexample,
-            )
-            for s in steps
-        ]
+        _add_explanations(session, answer, question, step_results)
 
-        score_result = compute_score(schema_steps, config, question.variable, question.given, expected_answer)
-        answer.score = score_result.score
-        answer.auto_score = score_result.auto_score
-        answer.needs_review = score_result.needs_review
-
+        _score_answer(session, answer, question, _schema_steps_from(steps))
         session.commit()
 
         return {"success": True, "score": answer.score}

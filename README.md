@@ -49,13 +49,33 @@ cp .env.example .env
 streamlit run app.py
 ```
 
+## Mock Mode
+
+If you don't have an Anthropic API key, the app automatically runs in **Mock Mode**:
+
+- A banner appears at the top indicating mock mode is active
+- Mock data is used for transcription and explanations
+- Upload and review still work with simulated results
+
+To enable real LLM calls, add your `ANTHROPIC_API_KEY` to `.env`. You can also force mock mode with `MOCK_MODE=true`.
+
+## LLM smoke test
+
+Before using real model calls, check the API key and model names with one small text call and one image call:
+
+```bash
+python scripts/smoke_llm.py
+```
+
+⚠️ You must have `ANTHROPIC_API_KEY` set in `.env` (with billing enabled) for this test.
+
 ## Running tests
 
 ```bash
 pytest
 ```
 
-All 33 tests pass (18 verifier, 15 scoring).
+All 44 tests pass (18 verifier, 15 scoring, 11 pipeline/wiring).
 
 ## Architecture
 

@@ -1,11 +1,16 @@
 import streamlit as st
 
+from core.llm import render_mode_banner
+
 st.set_page_config(
     page_title="StepCheck",
     page_icon="📐",
     layout="wide",
     initial_sidebar_state="expanded",
 )
+
+# Show mode banner at the top
+render_mode_banner()
 
 st.title("StepCheck")
 st.caption("Step-by-step math marking for teachers and students")
@@ -25,7 +30,7 @@ with col1:
 
 with col2:
     if st.button("🎓 Student View", use_container_width=True):
-        st.switch_page("pages/4_Student_View.py")
+        st.switch_page("pages/5_Student_View.py")
 
 st.divider()
 

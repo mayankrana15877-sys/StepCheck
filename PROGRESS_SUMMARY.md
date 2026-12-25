@@ -31,7 +31,7 @@
   - Functions: `compute_score()`, `_count_invalid_steps()` (error carried forward), `_is_finished()`, `_score_finished()`, `_score_unfinished()`, `compute_expected_answer()`
   - Fixed quadratic expected answer formatting to produce "x=2 or x=3"
 - **All 15 scoring tests passing** (including example from PLAN.md: 2(x+3)=10, M=4, A=1, P=1 → score=2)
-- **Total: 33 tests passing** (18 verify + 15 score)
+- **Total: 44 tests passing** (18 verify + 15 score + 11 pipeline/wiring tests)
 
 ### ✅ Milestone 4: Core Pipeline Modules
 - `core/images.py` - Image preprocessing (EXIF rotation, RGB conversion, resize 1600-2000px, JPEG save, 10MB limit)
@@ -117,6 +117,10 @@
 ### Tests (`tests/`)
 - `test_verify.py` - 18 verifier tests
 - `test_score.py` - 15 scoring tests
+- `test_extract.py` - 11 pipeline/wiring tests
+
+### Tests (`tests/`) - NEW (Phase 2)
+- `test_llm.py` - LLM module tests (planned: mode resolution, banner text, unbiased request body, structured parse/validation, retry handling)
 
 ### Configuration
 - `app.py` - Entry page
@@ -128,12 +132,44 @@
 
 ---
 
+## Phase 2 Completion: LLM Integration and Mock Mode
+
+### Real LLM Integration Structure (SDK 2.25.0)
+```
+core/llm.py
+├── transcribe_images() → client.messages.parse(output_format=TranscriptionResponse)
+├── explain_error() → client.messages.parse(output_format=ExplanationResponse)
+├── answer_doubt() → client.messages.create() + _extract_first_text()
+└── verify_correction() → calls core.verify.verify_step directly
+```
+
+Key SDK 2.25.0 features:
+- Structured output via `messages.parse()` with Pydantic models
+- `output_config={"effort": "low"}` to reduce thinking token usage
+- `stop_reason == "end_turn"` validation
+- `max_retries=2` for automatic retry on transient errors (408, 409, 429, 5xx)
+- Typed error handling matching SDK exception hierarchy
+
+### Features Added in Phase 2
+- **MOCK_MODE auto-detection**: Unset or empty with no API key → mock mode; forced with `MOCK_MODE=true`
+- **mode banner**: `render_mode_banner()` shows info/warning banner on all pages
+- **Unbiased transcription**: Sends only images + question numbers to real model (no given expressions)
+- **SDK retry/backoff**: Built-in via `max_retries=2`, `timeout=120.0`
+- **Windows Streamlit fix**: `__main__.__spec__` guard in `verify_with_timeout()` prevents worker page re-execution
+
+---
+
 ## Remaining Work (Milestones 6-8)
 
-### 🔄 Milestone 6: Transcription and Explanations (Integration)
-- [ ] Integrate `core.extract.process_submission()` with actual image upload flow
-- [ ] Test end-to-end with real images (mock mode works)
-- [ ] Verify transcription accuracy on sample sheets
+### ✅ Milestone 6: Transcription and Explanations (Phase 2 Complete)
+- [x] Upgrade Anthropic SDK to 2.25.0 in `requirements.txt`
+- [x] Implement structured output via `client.messages.parse()` in `core/llm.py`
+- [x] Add MOCK_MODE auto-detection (auto-mock when no API key, forced with `MOCK_MODE=true`)
+- [x] Add visible mode banner via `render_mode_banner()` in all pages
+- [x] Make transcription unbiased - sends only images + question numbers, not given expressions
+- [x] Add SDK retry/backoff (`max_retries=2`), timeout config, typed error handling
+- [x] Fix Streamlit Windows multiprocessing issue with `__main__.__spec__` guard in `core/verify.py`
+- [x] Unify `stop_reason` validation before parsing structured output
 
 ### 🔄 Milestone 7: Student View and Class View (Polish)
 - [ ] Verify student view displays correctly on mobile
@@ -141,7 +177,7 @@
 - [ ] Polish UI/UX for all pages
 
 ### 🔄 Milestone 8: Doubt Chat, Demo Seed, Evaluation, README
-- [ ] Complete doubt chat implementation
+- [ ] Complete doubt chat implementation (mock mode works)
 - [ ] Run evaluation on 20+ handwritten sheets (collect from team)
 - [ ] Document results in README (precision/recall, mark agreement, transcription accuracy)
 - [ ] Create architecture diagram

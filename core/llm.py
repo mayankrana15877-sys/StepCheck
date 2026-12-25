@@ -11,11 +11,20 @@ from pathlib import Path
 from dotenv import load_dotenv
 load_dotenv()
 
-# Check if mock mode is enabled
-MOCK_MODE = os.getenv("MOCK_MODE", "true").lower() == "true"
+from pydantic import ValidationError
+
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
+MOCK_MODE_ENV = os.getenv("MOCK_MODE", "").lower()
 LLM_MODEL_VISION = os.getenv("LLM_MODEL_VISION", "claude-sonnet-5-6")
 LLM_MODEL_TEXT = os.getenv("LLM_MODEL_TEXT", "claude-sonnet-5-6")
+
+# Mode resolution: explicit MOCK_MODE=true -> mock; unset/false with no key -> auto mock
+if MOCK_MODE_ENV == "true":
+    MOCK_MODE = True
+elif MOCK_MODE_ENV == "false":
+    MOCK_MODE = False
+else:
+    MOCK_MODE = ANTHROPIC_API_KEY is None
 
 # Try to import anthropic
 try:
@@ -23,6 +32,59 @@ try:
     ANTHROPIC_AVAILABLE = True
 except ImportError:
     ANTHROPIC_AVAILABLE = False
+
+
+def get_llm_status() -> Dict[str, Any]:
+    """Return current LLM configuration status for display."""
+    key_len = len(ANTHROPIC_API_KEY) if ANTHROPIC_API_KEY else 0
+    if MOCK_MODE and not ANTHROPIC_API_KEY:
+        mode = "MOCK (no API key)"
+    elif MOCK_MODE:
+        mode = "MOCK (forced)"
+    else:
+        mode = "REAL"
+
+    return {
+        "mode": mode,
+        "mock_mode_env": MOCK_MODE_ENV or "(unset)",
+        "api_key_set": bool(ANTHROPIC_API_KEY),
+        "api_key_len": key_len,
+        "model_vision": LLM_MODEL_VISION,
+        "model_text": LLM_MODEL_TEXT,
+        "anthropic_available": ANTHROPIC_AVAILABLE,
+    }
+
+
+def render_mode_banner() -> None:
+    """Render a banner indicating mock or real mode (for Streamlit)."""
+    import streamlit as st
+
+    status = get_llm_status()
+    if status["mode"] == "MOCK (no API key)":
+        st.info(
+            "🤖 **Mock Mode Active** – No API key configured. "
+            "Add `ANTHROPIC_API_KEY` to `.env` for real LLM calls.",
+            icon="📋"
+        )
+    elif status["mode"] == "MOCK (forced)":
+        st.warning(
+            f"🤖 **Mock Mode Forced** by `MOCK_MODE={MOCK_MODE_ENV}`. "
+            "Unset this for real API calls.",
+            icon="📋"
+        )
+
+
+# Import schemas for structured output
+from core.schemas import TranscriptionResponse, ExplanationResponse, DoubtResponse
+
+
+def _get_client() -> anthropic.Anthropic:
+    """Get or create an Anthropic client."""
+    return anthropic.Anthropic(
+        api_key=ANTHROPIC_API_KEY,
+        timeout=120.0,
+        max_retries=2,
+    )
 
 
 # System prompts
@@ -36,14 +98,14 @@ DOUBT_SYSTEM_PROMPT = """You are a patient math tutor. Explain the selected step
 def transcribe_images(
     image_paths: List[Path],
     question_numbers: List[str],
-    given_expressions: Dict[str, str],
+    given_expressions: Dict[str, str] = None,
 ) -> Dict[str, Any]:
     """Transcribe handwritten answer sheets.
 
     Args:
         image_paths: List of paths to preprocessed images
         question_numbers: List of question numbers in the assignment
-        given_expressions: Dict mapping question_number -> given expression
+        given_expressions: Dict mapping question_number -> given expression (only used in mock mode)
 
     Returns:
         Dict with "answers" list matching TranscriptionResponse schema
@@ -51,21 +113,17 @@ def transcribe_images(
     if MOCK_MODE:
         return _mock_transcribe(image_paths, question_numbers, given_expressions)
 
-    if not ANTHROPIC_AVAILABLE or not ANTHROPIC_API_KEY:
-        raise RuntimeError("Anthropic SDK not available or API key not set. Set MOCK_MODE=true or provide ANTHROPIC_API_KEY.")
+    if not ANTHROPIC_AVAILABLE:
+        raise RuntimeError("Anthropic SDK not available. Install it with: pip install anthropic==2.25.0")
 
-    client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+    if not ANTHROPIC_API_KEY:
+        raise RuntimeError(
+            "ANTHROPIC_API_KEY not set. Set MOCK_MODE=true or add ANTHROPIC_API_KEY to .env"
+        )
 
-    # Build the prompt with images
-    messages = []
+    client = _get_client()
+
     content = []
-
-    # Add question context
-    content.append({
-        "type": "text",
-        "text": f"Questions:\n" + "\n".join(f"Q{q}: {given_expressions.get(q, '')}" for q in question_numbers)
-    })
-
     for img_path in image_paths:
         with open(img_path, "rb") as f:
             import base64
@@ -79,43 +137,72 @@ def transcribe_images(
             }
         })
 
-    messages.append({"role": "user", "content": content})
+    # Add question context - UNBIASED: only question numbers, no given expressions
+    content.append({
+        "type": "text",
+        "text": f"Questions: {', '.join(str(q) for q in question_numbers)}"
+    })
 
-    response = client.messages.create(
-        model=LLM_MODEL_VISION,
-        max_tokens=4000,
-        system=TRANSCRIPTION_SYSTEM_PROMPT,
-        messages=messages,
-    )
+    messages = [{"role": "user", "content": content}]
 
-    # Parse and validate response
-    text = response.content[0].text
-    return json.loads(text)
+    try:
+        response = client.messages.parse(
+            model=LLM_MODEL_VISION,
+            max_tokens=4000,
+            system=TRANSCRIPTION_SYSTEM_PROMPT,
+            messages=messages,
+            output_format=TranscriptionResponse,
+            output_config={"effort": "low"},
+        )
+
+        if response.stop_reason != "end_turn":
+            raise RuntimeError(f"LLM transcription failed: stop_reason={response.stop_reason}")
+
+        result = response.parsed_output
+        if result is None:
+            raise RuntimeError("LLM returned empty transcription")
+
+        return result.model_dump(mode="json")
+
+    except ValidationError as e:
+        raise RuntimeError(f"LLM output validation failed: {e}") from e
+    except anthropic.APIError as e:
+        _handle_api_error(e, "transcription")
+        raise
 
 
 def _mock_transcribe(
     image_paths: List[Path],
     question_numbers: List[str],
-    given_expressions: Dict[str, str],
+    given_expressions: Dict[str, str] = None,
 ) -> Dict[str, Any]:
     """Mock transcription for demo/testing without API key."""
-    # Return a simple mock transcription
-    # In real implementation, this would use the actual images
     answers = []
+    given_expressions = given_expressions or {}
+
     for q_num in question_numbers:
-        given = given_expressions.get(q_num, "")
-        # Simple mock: just the given expression as step 1
+        given = given_expressions.get(str(q_num), "")
         if "=" in given:
-            # Equation - mock some steps
             steps = [
-                {"raw_text": given, "kind": "equation", "equations": [{"lhs": given.split("=")[0].strip(), "rhs": given.split("=")[1].strip()}], "expr": None, "confidence": "high"}
+                {
+                    "raw_text": given,
+                    "kind": "equation",
+                    "equations": [{"lhs": given.split("=")[0].strip(), "rhs": given.split("=")[1].strip()}],
+                    "expr": None,
+                    "confidence": "high"
+                }
             ]
         else:
-            # Expression
             steps = [
-                {"raw_text": given, "kind": "expression", "equations": [], "expr": given, "confidence": "high"}
+                {
+                    "raw_text": given,
+                    "kind": "expression",
+                    "equations": [],
+                    "expr": given,
+                    "confidence": "high"
+                }
             ]
-        answers.append({"question_number": q_num, "steps": steps})
+        answers.append({"question_number": str(q_num), "steps": steps})
 
     return {"answers": answers}
 
@@ -132,7 +219,7 @@ def explain_error(
     """Get explanation and correction for an invalid step.
 
     Args:
-        question_type: "solve" or "simplify" or "expand"
+        question_type: "solve", "simplify", "expand", etc.
         given: The original question expression
         variable: The variable (e.g., "x")
         previous_line: The student's previous line
@@ -141,15 +228,18 @@ def explain_error(
         counterexample: Counterexample or "lost_solution"
 
     Returns:
-        Dict with tag, explanation, correction
+        Dict with tag, explanation, correction (plain strings, not Enums)
     """
     if MOCK_MODE:
         return _mock_explain(question_type, given, variable, previous_line, wrong_line, verdict, counterexample)
 
-    if not ANTHROPIC_AVAILABLE or not ANTHROPIC_API_KEY:
-        raise RuntimeError("Anthropic SDK not available or API key not set.")
+    if not ANTHROPIC_AVAILABLE:
+        raise RuntimeError("Anthropic SDK not available.")
 
-    client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+    if not ANTHROPIC_API_KEY:
+        raise RuntimeError("ANTHROPIC_API_KEY not set.")
+
+    client = _get_client()
 
     prompt = f"""Question: {given}
 Variable: {variable}
@@ -160,15 +250,33 @@ Counterexample: {counterexample or 'N/A'}
 
 Return JSON with: tag, explanation (<=60 words), correction."""
 
-    response = client.messages.create(
-        model=LLM_MODEL_TEXT,
-        max_tokens=1000,
-        system=EXPLANATION_SYSTEM_PROMPT,
-        messages=[{"role": "user", "content": prompt}],
-    )
+    try:
+        response = client.messages.parse(
+            model=LLM_MODEL_TEXT,
+            max_tokens=1000,
+            system=EXPLANATION_SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": prompt}],
+            output_format=ExplanationResponse,
+            output_config={"effort": "low"},
+        )
 
-    text = response.content[0].text
-    return json.loads(text)
+        if response.stop_reason != "end_turn":
+            raise RuntimeError(f"LLM explanation failed: stop_reason={response.stop_reason}")
+
+        result = response.parsed_output
+        if result is None:
+            raise RuntimeError("LLM returned empty response")
+
+        # Convert to plain dict with string tag (not Enum)
+        data = result.model_dump(mode="json")
+        data["tag"] = str(data.get("tag", "other"))
+        return data
+
+    except ValidationError as e:
+        raise RuntimeError(f"LLM output validation failed: {e}") from e
+    except anthropic.APIError as e:
+        _handle_api_error(e, "explanation")
+        raise
 
 
 def _mock_explain(
@@ -181,7 +289,6 @@ def _mock_explain(
     counterexample: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Mock explanation for demo."""
-    # Simple mock based on error patterns
     if "2*x+3=10" in wrong_line and "2*(x+3)=10" in previous_line:
         return {
             "tag": "distribution_error",
@@ -232,12 +339,14 @@ def answer_doubt(
     if MOCK_MODE:
         return _mock_doubt(question_type, given, variable, student_steps, step_index, question)
 
-    if not ANTHROPIC_AVAILABLE or not ANTHROPIC_API_KEY:
-        raise RuntimeError("Anthropic SDK not available or API key not set.")
+    if not ANTHROPIC_AVAILABLE:
+        raise RuntimeError("Anthropic SDK not available.")
 
-    client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+    if not ANTHROPIC_API_KEY:
+        raise RuntimeError("ANTHROPIC_API_KEY not set.")
 
-    # Build context
+    client = _get_client()
+
     steps_text = "\n".join(f"Step {i+1}: {s['raw_text']} ({s['verdict']})" for i, s in enumerate(student_steps))
     target_step = student_steps[step_index]
 
@@ -252,14 +361,27 @@ The student is asking about Step {step_index + 1}: {target_step['raw_text']} (ve
 
 Student's question: {question}"""
 
-    response = client.messages.create(
-        model=LLM_MODEL_TEXT,
-        max_tokens=2000,
-        system=DOUBT_SYSTEM_PROMPT,
-        messages=[{"role": "user", "content": prompt}],
-    )
+    try:
+        response = client.messages.create(
+            model=LLM_MODEL_TEXT,
+            max_tokens=2000,
+            system=DOUBT_SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": prompt}],
+        )
 
-    return response.content[0].text
+        return _extract_first_text(response.content)
+
+    except anthropic.APIError as e:
+        _handle_api_error(e, "doubt")
+        raise
+
+
+def _extract_first_text(content_blocks) -> str:
+    """Extract text from response content, handling thinking blocks."""
+    for block in content_blocks:
+        if getattr(block, "type", None) == "text":
+            return block.text
+    return ""
 
 
 def _mock_doubt(
@@ -281,7 +403,6 @@ def _mock_doubt(
         elif target_step['verdict'] == 'unverified':
             return "The system couldn't automatically verify this step. Your teacher will review it."
     elif "show" in question.lower() or "working" in question.lower():
-        # Show full working
         return f"Let me show you the correct working:\n{given}\n→ (correct steps would be shown here)"
 
     return f"Good question about step {step_index + 1}: {target_step['raw_text']}. What specifically would you like to understand? (Mock response - AI tutor would give a proper hint here.)"
@@ -299,3 +420,26 @@ def verify_correction(
 
     result = verify_step(previous_line, correction, previous_kind, correction_kind, variables)
     return result.verdict.value == "valid"
+
+
+def _handle_api_error(exc: Exception, context: str) -> None:
+    """Log API error with context without leaking sensitive info."""
+    request_id = getattr(exc, "request_id", None)
+    suffix = f" (request_id {request_id})" if request_id else ""
+
+    if isinstance(exc, anthropic.AuthenticationError):
+        print(f"   FAILED: API key rejected (401){suffix}. Check ANTHROPIC_API_KEY in .env.")
+    elif isinstance(exc, anthropic.PermissionDeniedError):
+        print(f"   FAILED: key has no access to this model (403){suffix}. Check LLM_MODEL_* in .env.")
+    elif isinstance(exc, anthropic.NotFoundError):
+        print(f"   FAILED: model name or endpoint not found (404){suffix}. Check LLM_MODEL_* in .env.")
+    elif isinstance(exc, anthropic.RateLimitError):
+        print(f"   FAILED: rate limited or spend cap reached (429){suffix}.")
+    elif isinstance(exc, anthropic.APITimeoutError):
+        print(f"   FAILED: request timed out{suffix}.")
+    elif isinstance(exc, anthropic.APIConnectionError):
+        print(f"   FAILED: could not reach the API ({exc}){suffix}.")
+    elif isinstance(exc, anthropic.APIStatusError):
+        print(f"   FAILED: API error {exc.status_code}: {exc.message}{suffix}")
+    else:
+        print(f"   FAILED: {type(exc).__name__}: {exc}{suffix}")

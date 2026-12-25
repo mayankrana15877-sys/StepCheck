@@ -9,9 +9,20 @@ Implements the scoring rules from PLAN.md section 6.5:
 - Any unverified step makes score provisional
 """
 
+import re
 from dataclasses import dataclass
 from typing import List, Optional
 from core.schemas import StepResult, StepVerdict, ScoreResult
+
+
+def _normalize_milestone(m):
+    """Accept both ('expr', marks) tuples and {'expression', 'marks'} dicts."""
+    if isinstance(m, dict):
+        expr = m.get("expression", m.get("expr", ""))
+        return (str(expr), int(m.get("marks", 0) or 0))
+    if isinstance(m, (list, tuple)) and len(m) == 2:
+        return (str(m[0]), int(m[1]))
+    return ("", 0)
 
 
 @dataclass
@@ -25,6 +36,7 @@ class ScoringConfig:
     def __post_init__(self):
         if self.milestones is None:
             self.milestones = []
+        self.milestones = [_normalize_milestone(m) for m in self.milestones]
 
 
 def compute_score(
@@ -50,6 +62,10 @@ def compute_score(
     if not steps:
         # No working shown
         return _score_no_working(config, expected_answer)
+
+    # Only the final answer is written (no working shown): A if correct, else 0.
+    if len(steps) == 1 and _is_finished(steps, variable, given_expr):
+        return _score_answer_only(steps[0], config, expected_answer)
 
     # Check for any unverified steps
     has_unverified = any(s.verdict == StepVerdict.unverified for s in steps)
@@ -112,6 +128,20 @@ def _score_no_working(config: ScoringConfig, expected_answer: Optional[str]) -> 
     )
 
 
+def _score_answer_only(step: StepResult, config: ScoringConfig, expected_answer: Optional[str]) -> ScoreResult:
+    """Score a sheet where the student wrote only the final answer (no working shown)."""
+    is_correct = expected_answer is not None and _answers_equivalent(step.raw_text, expected_answer)
+    score = config.answer_marks if is_correct else 0
+    return ScoreResult(
+        score=score,
+        auto_score=score,
+        needs_review=True,
+        is_provisional=step.verdict == StepVerdict.unverified,
+        milestones_reached=[],
+        final_answer_correct=is_correct,
+    )
+
+
 def _count_invalid_steps(steps: List[StepResult]) -> int:
     """
     Count invalid steps with error carried forward logic.
@@ -137,33 +167,40 @@ def _count_invalid_steps(steps: List[StepResult]) -> int:
     return invalid_count
 
 
+def _is_isolated_equation(text: str, variable: str) -> bool:
+    """True if the line is an equation with the variable alone on one side (handles 'or')."""
+    if not variable or "=" not in text:
+        return False
+    for part in re.split(r"\s+or\s+", text):
+        if "=" not in part:
+            return False
+        lhs, _, rhs = part.partition("=")
+        lhs, rhs = lhs.strip(), rhs.strip()
+        if lhs == variable and variable not in rhs:
+            continue
+        if rhs == variable and variable not in lhs:
+            continue
+        return False
+    return True
+
+
 def _is_finished(steps: List[StepResult], variable: str, given_expr: str) -> bool:
     """
     Check if the work is finished.
 
-    For solve-type questions: variable is isolated (e.g., x = 2)
-    For simplify/expand: final expression is simplified
+    For solve-type questions: variable is isolated (e.g., x = 2 or x = 2 or x = 3).
+    For simplify/expand: the last step is not an equation (a simplified expression).
     """
     if not steps:
         return False
 
-    last_step = steps[-1]
+    last_text = steps[-1].raw_text
 
-    # Check if it's an equation with variable isolated
-    if "=" in last_step.raw_text:
-        parts = last_step.raw_text.split("=")
-        if len(parts) == 2:
-            lhs = parts[0].strip()
-            rhs = parts[1].strip()
-            # Check if lhs is just the variable and rhs is a value/expression
-            if lhs == variable and variable not in rhs:
-                return True
-            if rhs == variable and variable not in lhs:
-                return True
+    if "=" in last_text:
+        return _is_isolated_equation(last_text, variable)
 
-    # For expressions, could check if it matches expected simplified form
-    # This is a simple heuristic - in practice teacher defines milestones
-    return False
+    # A standalone expression: finished if the given was an expression (not an equation).
+    return "=" not in (given_expr or "")
 
 
 def _score_finished(
@@ -218,12 +255,14 @@ def _check_final_answer(
     expected_answer: Optional[str],
     variable: Optional[str],
 ) -> bool:
-    """Check if the final answer matches the expected answer."""
+    """Check if the finished final answer matches the expected answer."""
     if not steps or expected_answer is None:
         return False
 
     last_step = steps[-1]
-    return _expressions_equivalent(last_step.raw_text, expected_answer)
+    if variable is not None and not _is_finished(steps, variable, ""):
+        return False
+    return _answers_equivalent(last_step.raw_text, expected_answer)
 
 
 def _check_milestones(
@@ -242,11 +281,75 @@ def _check_milestones(
 
 
 def _expressions_equivalent(expr1: str, expr2: str) -> bool:
-    """Simple check if two expression strings are equivalent."""
-    # Normalize whitespace
-    e1 = expr1.replace(" ", "")
-    e2 = expr2.replace(" ", "")
+    """Normalized string compare used to match a step against a milestone line."""
+    e1 = re.sub(r"\s+", "", expr1 or "").lower()
+    e2 = re.sub(r"\s+", "", expr2 or "").lower()
     return e1 == e2
+
+
+def _answers_equivalent(line: str, expected: str) -> bool:
+    """Check whether a final answer line means the same thing as the expected answer."""
+    if _expressions_equivalent(line, expected):
+        return True
+
+    # Compare by SymPy when both parse in the same category.
+    try:
+        import sympy as sp
+        from core.parse import parse_expression
+
+        eq_line, eq_expected = "=" in (line or ""), "=" in (expected or "")
+        if eq_line and eq_expected:
+            s1 = _solution_set(line, None)
+            s2 = _solution_set(expected, None)
+            if s1 is not None and s2 is not None:
+                return s1 == s2
+        if not eq_line and not eq_expected:
+            a = parse_expression(line or "")
+            b = parse_expression(expected or "")
+            return sp.simplify(a.expr - b.expr) == 0
+    except Exception:
+        pass
+    return False
+
+
+def _solution_set(text: str, variable: Optional[str]):
+    """Real solution set of an equation line (possibly 'or'-joined), or None if unparseable."""
+    import sympy as sp
+    from core.parse import parse_equation
+
+    def add_equation(result, lhs, rhs):
+        var = variable or _single_symbol(lhs, rhs)
+        if var is None:
+            return None
+        return result.union(sp.solveset(sp.Eq(lhs, rhs), var, domain=sp.S.Reals))
+
+    try:
+        parts = [p.strip() for p in re.split(r"\s+or\s+", text.strip())]
+        result = sp.EmptySet
+        for part in parts:
+            parsed = parse_equation(part, {"x": sp.symbols("x", real=True)})
+            if isinstance(parsed, tuple) and parsed and parsed[0] == "or":
+                for lhs, rhs in parsed[1:]:
+                    result = add_equation(result, lhs, rhs)
+                    if result is None:
+                        return None
+            else:
+                lhs, rhs = parsed
+                result = add_equation(result, lhs, rhs)
+                if result is None:
+                    return None
+        return result
+    except Exception:
+        return None
+
+
+def _single_symbol(lhs, rhs):
+    import sympy as sp
+    syms = lhs.free_symbols | rhs.free_symbols
+    if len(syms) != 1:
+        return None
+    name = next(iter(syms)).name
+    return sp.symbols(name, real=True)
 
 
 def compute_expected_answer(given_expr: str, variable: str) -> Optional[str]:
